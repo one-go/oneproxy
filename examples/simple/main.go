@@ -1,12 +1,12 @@
 package main
 
 import (
+	"log"
 	"net"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/AdguardTeam/golibs/log"
 	"github.com/AdguardTeam/gomitmproxy"
 )
 

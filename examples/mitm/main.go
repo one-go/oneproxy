@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"io"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -14,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/AdguardTeam/golibs/log"
 	"github.com/AdguardTeam/gomitmproxy"
 	"github.com/AdguardTeam/gomitmproxy/mitm"
 	"github.com/AdguardTeam/gomitmproxy/proxyutil"
@@ -23,7 +24,7 @@ import (
 )
 
 func main() {
-	log.SetLevel(log.DEBUG)
+	slog.SetLogLoggerLevel(slog.LevelDebug)
 
 	go func() {
 		log.Println(http.ListenAndServe("localhost:6060", nil))
@@ -101,7 +102,7 @@ func main() {
 func onRequest(session *gomitmproxy.Session) (*http.Request, *http.Response) {
 	req := session.Request()
 
-	log.Printf("onRequest: %s %s", req.Method, req.URL.String())
+	slog.Info("onRequest: %s %s", req.Method, req.URL.String())
 
 	if req.URL.Host == "example.net" {
 		body := strings.NewReader("<html><body><h1>Replaced response</h1></body></html>")
@@ -122,17 +123,17 @@ func onRequest(session *gomitmproxy.Session) (*http.Request, *http.Response) {
 }
 
 func onResponse(session *gomitmproxy.Session) *http.Response {
-	log.Printf("onResponse: %s", session.Request().URL.String())
+	slog.Info("onResponse", session.Request().URL.String())
 
 	if _, ok := session.GetProp("blocked"); ok {
-		log.Printf("onResponse: was blocked")
+		slog.Info("onResponse: was blocked")
 		return nil
 	}
 
 	res := session.Response()
 	req := session.Request()
 
-	if strings.Index(res.Header.Get("Content-Type"), "text/html") != 0 {
+	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
 		// Do nothing with non-HTML responses
 		return nil
 	}

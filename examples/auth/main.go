@@ -1,21 +1,20 @@
 package main
 
 import (
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/AdguardTeam/golibs/log"
 	"github.com/AdguardTeam/gomitmproxy"
 )
 
 func main() {
-	log.SetLevel(log.DEBUG)
 
 	go func() {
-		log.Println(http.ListenAndServe("localhost:6060", nil))
+		log.Print(http.ListenAndServe("localhost:6060", nil))
 	}()
 
 	// Prepare the proxy.

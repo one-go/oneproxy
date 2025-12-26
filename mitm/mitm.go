@@ -9,13 +9,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"log/slog"
 	"math/big"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/AdguardTeam/golibs/log"
 )
 
 // While generating a new certificate, in order to get a unique serial
@@ -222,7 +221,7 @@ func (c *Config) GetOrCreateCert(hostname string) (cert *tls.Certificate, err er
 	c.certsStorageMu.RUnlock()
 
 	if ok {
-		log.Debug("mitm: cache hit for %s", hostname)
+		slog.Debug("mitm: cache hit", "hostname", hostname)
 
 		// Check validity of the certificate for hostname match, expiry, etc. In
 		// particular, if the cached certificate has expired, create a new one.
@@ -233,10 +232,10 @@ func (c *Config) GetOrCreateCert(hostname string) (cert *tls.Certificate, err er
 			return cert, nil
 		}
 
-		log.Debug("mitm: invalid certificate in the cache for %s", hostname)
+		slog.Debug("mitm: invalid certificate in cache", "hostname", hostname)
 	}
 
-	log.Debug("mitm: cache miss for %s", hostname)
+	slog.Debug("mitm: cache miss", "hostname", hostname)
 
 	// Increment the serial number
 	serial := atomic.AddInt64(&currentSerialNumber, 1)

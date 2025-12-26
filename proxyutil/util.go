@@ -7,11 +7,11 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
 
-	"github.com/AdguardTeam/golibs/log"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/transform"
 )
@@ -80,7 +80,11 @@ func ReadDecompressedBody(res *http.Response) (b []byte, err error) {
 
 		rBody = gzReader
 
-		defer log.OnCloserError(gzReader, log.DEBUG)
+		defer func() {
+			if err := gzReader.Close(); err != nil {
+				slog.Debug("error closing gzip reader", "error", err)
+			}
+		}()
 	}
 
 	return io.ReadAll(rBody)

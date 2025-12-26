@@ -45,7 +45,7 @@ func (p *Proxy) authorize(session *Session) (bool, *http.Response) {
 
 	// See https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Proxy-Authorization.
 	proxyAuth := session.req.Header.Get("Proxy-Authorization")
-	if strings.Index(proxyAuth, "Basic ") != 0 {
+	if !strings.HasPrefix(proxyAuth, "Basic ") {
 		return false, newNotAuthorizedResponse(session)
 	}
 

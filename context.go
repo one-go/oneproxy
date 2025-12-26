@@ -60,7 +60,7 @@ func newContext(conn net.Conn, localRW *bufio.ReadWriter, parent *Session) (ctx 
 }
 
 // ID is the context's unique ID.
-func (c *Context) ID() (id string) {
+func (c *Context) ID() string {
 	if c.parent != nil {
 		return fmt.Sprintf("%s-%d", c.parent.ID(), c.id)
 	}
@@ -69,12 +69,9 @@ func (c *Context) ID() (id string) {
 }
 
 // IsMITM returns true if this context is for a MITMed connection.
-func (c *Context) IsMITM() (ok bool) {
-	if _, ok = c.conn.(*tls.Conn); c.parent != nil && ok {
-		return true
-	}
-
-	return false
+func (c *Context) IsMITM() bool {
+	_, ok := c.conn.(*tls.Conn)
+	return c.parent != nil && ok
 }
 
 // SetDeadline sets the read and write deadlines associated with the connection.
@@ -82,7 +79,7 @@ func (c *Context) IsMITM() (ok bool) {
 // The difference is that our contexts can be nested, so we search for the
 // topmost parent context recursively and call SetDeadline for its connection
 // only as this is the real underlying network connection.
-func (c *Context) SetDeadline(t time.Time) (err error) {
+func (c *Context) SetDeadline(t time.Time) error {
 	if c.parent == nil {
 		return c.conn.SetDeadline(t)
 	}
@@ -138,22 +135,22 @@ func newSession(ctx *Context, req *http.Request) (sess *Session) {
 }
 
 // ID returns a unique session identifier.
-func (s *Session) ID() (id string) {
+func (s *Session) ID() string {
 	return fmt.Sprintf("%s-%d", s.ctx.ID(), s.id)
 }
 
 // Request returns the HTTP request of this session.
-func (s *Session) Request() (req *http.Request) {
+func (s *Session) Request() *http.Request {
 	return s.req
 }
 
 // Response returns the HTTP response of this session.
-func (s *Session) Response() (resp *http.Response) {
+func (s *Session) Response() *http.Response {
 	return s.res
 }
 
 // Ctx returns this session's context.
-func (s *Session) Ctx() (ctx *Context) {
+func (s *Session) Ctx() *Context {
 	return s.ctx
 }
 
@@ -170,7 +167,7 @@ func (s *Session) SetProp(key string, val interface{}) {
 }
 
 // RemoteAddr returns this session's remote address.
-func (s *Session) RemoteAddr() (addr string) {
+func (s *Session) RemoteAddr() string {
 	if s.ctx.IsMITM() {
 		return s.ctx.parent.RemoteAddr()
 	}

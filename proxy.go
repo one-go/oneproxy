@@ -6,19 +6,27 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/AdguardTeam/golibs/log"
 	"github.com/AdguardTeam/gomitmproxy/proxyutil"
-	"github.com/pkg/errors"
 )
 
 var errClientCertRequested = errors.New("tls: client cert authentication unsupported")
+
+// closeAndLog closes the closer and logs any error at debug level.
+func closeAndLog(c io.Closer) {
+	if err := c.Close(); err != nil {
+		slog.Debug("error closing resource", "error", err)
+	}
+}
 
 // defaultTimeout is the default value for reading from local connections.
 // By default we have no timeout.
@@ -68,9 +76,6 @@ func NewProxy(config Config) *Proxy {
 	proxy := &Proxy{
 		Config: config,
 		transport: &http.Transport{
-			// This forces http.Transport to not upgrade requests to HTTP/2.
-			// TODO: Remove when HTTP/2 can be supported.
-			TLSNextProto:          make(map[string]func(string, *tls.Conn) http.RoundTripper),
 			Proxy:                 http.ProxyFromEnvironment,
 			TLSHandshakeTimeout:   tlsHandshakeTimeout,
 			ExpectContinueTimeout: time.Second,
@@ -103,12 +108,12 @@ func NewProxy(config Config) *Proxy {
 }
 
 // Addr returns the address this proxy listens to.
-func (p *Proxy) Addr() (addr net.Addr) {
+func (p *Proxy) Addr() net.Addr {
 	return p.addr
 }
 
 // Closing returns true if the proxy is in the closing state.
-func (p *Proxy) Closing() (ok bool) {
+func (p *Proxy) Closing() bool {
 	select {
 	case <-p.closing:
 		return true
@@ -125,8 +130,7 @@ func (p *Proxy) Start() (err error) {
 	}
 	p.addr = l.Addr()
 
-	var listener net.Listener
-	listener = l
+	listener := net.Listener(l)
 	if p.TLSConfig != nil {
 		listener = tls.NewListener(l, p.TLSConfig)
 	}
@@ -139,10 +143,10 @@ func (p *Proxy) Start() (err error) {
 // Serve starts reading and processing requests from the specified listener.
 // Please note, that it will close the listener in the end.
 func (p *Proxy) Serve(l net.Listener) {
-	log.Printf("start listening to %s", l.Addr())
+	slog.Info("start listening", "addr", l.Addr())
 	err := p.serve(l)
 	if err != nil {
-		log.Printf("finished serving due to: %v", err)
+		slog.Info("finished serving", "error", err)
 	}
 	_ = l.Close()
 }
@@ -153,17 +157,17 @@ func (p *Proxy) Serve(l net.Listener) {
 //
 // TODO(ameshkov): make it return an error.
 func (p *Proxy) Close() {
-	log.Printf("Closing proxy")
+	slog.Info("closing proxy")
 
-	log.OnCloserError(p.listener, log.DEBUG)
+	closeAndLog(p.listener)
 
 	// This will prevent waiting for the proxy.timeout until an incoming
 	// request has been read.
 	close(p.closing)
 
-	log.Printf("Waiting for all active connections to close")
+	slog.Info("waiting for all active connections to close")
 	p.connsWg.Wait()
-	log.Printf("All connections closed")
+	slog.Info("all connections closed")
 }
 
 // serve accepts connections from the specified listener and passes them further
@@ -181,7 +185,7 @@ func (p *Proxy) serve(l net.Listener) (err error) {
 
 		localRW := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		ctx := newContext(conn, localRW, nil)
-		log.Debug("id=%s: accepted connection from %s", ctx.ID(), ctx.conn.RemoteAddr())
+		slog.Debug("accepted connection from", "id", ctx.ID(), "value", ctx.conn.RemoteAddr())
 
 		if tcpConn, ok := conn.(*net.TCPConn); ok {
 			_ = tcpConn.SetKeepAlive(true)
@@ -199,7 +203,7 @@ func (p *Proxy) handleConnection(ctx *Context) {
 
 	// Clean up on exit.
 	defer p.connsWg.Done()
-	defer log.OnCloserError(ctx.conn, log.DEBUG)
+	defer closeAndLog(ctx.conn)
 
 	if p.Closing() {
 		return
@@ -218,7 +222,7 @@ func (p *Proxy) handleLoop(ctx *Context) {
 		}
 
 		if err := p.handleRequest(ctx); err != nil {
-			log.Debug("id=%s: closing connection due to: %v", ctx.ID(), err)
+			slog.Debug("closing connection due to", "id", ctx.ID(), "error", err)
 
 			return
 		}
@@ -232,21 +236,21 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 		return err
 	}
 
-	defer log.OnCloserError(origReq.Body, log.DEBUG)
+	defer closeAndLog(origReq.Body)
 
 	session := newSession(ctx, origReq)
 	p.prepareRequest(origReq, session)
-	log.Debug("id=%s: handle request %s %s", session.ID(), origReq.Method, origReq.URL.String())
+	slog.Debug("handle request", "id", session.ID(), "value", "value", origReq.Method, origReq.URL.String())
 
 	customRes := false
 	if p.OnRequest != nil {
 		newReq, newRes := p.OnRequest(session)
 		if newReq != nil {
-			log.Debug("id=%s: request was overridden by: %s", session.ID(), newReq.URL.String())
+			slog.Debug("request was overridden by:", "id", session.ID(), "value", newReq.URL.String())
 			session.req = newReq
 		}
 		if newRes != nil {
-			log.Debug("id=%s: response was overridden by: %s", session.ID(), newRes.Status)
+			slog.Debug("response was overridden by:", "id", session.ID(), "value", newRes.Status)
 			session.res = newRes
 			customRes = true
 		}
@@ -261,10 +265,10 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 		if p.Username != "" {
 			auth, res := p.authorize(session)
 			if !auth {
-				log.Debug("id=%s: proxy auth required", session.ID())
+				slog.Debug("proxy auth required", "id", session.ID())
 				session.res = res
 
-				defer log.OnCloserError(res.Body, log.DEBUG)
+				defer closeAndLog(res.Body)
 
 				_ = p.writeResponse(session)
 
@@ -291,27 +295,26 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 		// not a CONNECT request, processing a plain HTTP request.
 		res, err := p.transport.RoundTrip(session.req)
 		if err != nil {
-			log.Error("id=%s: failed to round trip: %v", session.ID(), err)
+			slog.Error("failed to round trip", "id", session.ID(), "error", err)
 			p.raiseOnError(session, err)
 
 			res = proxyutil.NewErrorResponse(session.req, err)
 
-			if strings.Contains(err.Error(), "x509: ") ||
-				strings.Contains(err.Error(), errClientCertRequested.Error()) {
-				log.Printf("id=%s: adding %s to invalid TLS hosts due to: %v", session.ID(), session.req.Host, err)
+			if strings.Contains(err.Error(), "x509: ") || errors.Is(err, errClientCertRequested) {
+				slog.Info("adding", "id", session.ID(), "host", session.req.Host, "error", err)
 				p.invalidTLSHostsMu.Lock()
 				p.invalidTLSHosts[session.req.Host] = true
 				p.invalidTLSHostsMu.Unlock()
 			}
 		}
 
-		log.Debug("id=%s: received response %s", session.ID(), res.Status)
+		slog.Debug("received response", "id", session.ID(), "value", res.Status)
 		removeHopByHopHeaders(res.Header)
 		session.res = res
 	}
 
 	// Make sure the response body is always closed.
-	defer log.OnCloserError(session.res.Body, log.DEBUG)
+	defer closeAndLog(session.res.Body)
 
 	err = p.writeResponse(session)
 	if err != nil {
@@ -324,7 +327,7 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 	}
 
 	if p.Closing() {
-		log.Debug("id=%s: proxy is shutting down, closing response", session.ID())
+		slog.Debug("proxy is shutting down, closing response", "id", session.ID())
 		return errShutdown
 	}
 
@@ -341,7 +344,7 @@ func (p *Proxy) handleAPIRequest(session *Session) (err error) {
 		})
 
 		session.res = proxyutil.NewResponse(http.StatusOK, bytes.NewReader(b), session.req)
-		defer log.OnCloserError(session.res.Body, log.DEBUG)
+		defer closeAndLog(session.res.Body)
 
 		session.res.Close = true
 		session.res.Header.Set("Content-Type", "application/x-x509-ca-cert")
@@ -350,8 +353,8 @@ func (p *Proxy) handleAPIRequest(session *Session) (err error) {
 		return p.writeResponse(session)
 	}
 
-	session.res = proxyutil.NewErrorResponse(session.req, errors.Errorf("wrong API method"))
-	defer log.OnCloserError(session.res.Body, log.DEBUG)
+	session.res = proxyutil.NewErrorResponse(session.req, fmt.Errorf("wrong API method"))
+	defer closeAndLog(session.res.Body)
 
 	session.res.Close = true
 
@@ -360,7 +363,7 @@ func (p *Proxy) handleAPIRequest(session *Session) (err error) {
 
 // isClosing returns true if this session's response or request signals that
 // the connection must be closed.
-func (p *Proxy) isClosing(session *Session) (ok bool) {
+func (p *Proxy) isClosing(session *Session) bool {
 	// See http.Response.Write implementation for the details on this.
 	//
 	// If we're sending a non-chunked HTTP/1.1 response without a
@@ -371,13 +374,13 @@ func (p *Proxy) isClosing(session *Session) (ok bool) {
 		session.res.ProtoAtLeast(1, 1) &&
 		!session.res.Uncompressed &&
 		(len(session.res.TransferEncoding) == 0 || session.res.TransferEncoding[0] != "chunked") {
-		log.Debug("id=%s: received close request (http/1.0 way)", session.ID())
+		slog.Debug("received close request (http/1.0 way)", "id", session.ID())
 
 		return true
 	}
 
 	if session.req.Close || session.res.Close {
-		log.Debug("id=%s: received close request", session.ID())
+		slog.Debug("received close request", "id", session.ID())
 
 		return true
 	}
@@ -387,21 +390,21 @@ func (p *Proxy) isClosing(session *Session) (ok bool) {
 
 // handleTunnel tunnels data to the remote connection.
 func (p *Proxy) handleTunnel(session *Session) (err error) {
-	log.Debug("id=%s: handling connection to host: %s", session.ID(), session.req.URL.Host)
+	slog.Debug("handling connection to host:", "id", session.ID(), "value", session.req.URL.Host)
 
 	conn, err := p.connect(session, "tcp", session.RemoteAddr())
 	if err != nil {
-		log.Error("id=%s: failed to connect to %s: %v", session.ID(), session.req.URL.Host, err)
+		slog.Error("failed to connect to", "id", session.ID(), "host", session.req.URL.Host, "error", err)
 		p.raiseOnError(session, err)
 		session.res = proxyutil.NewErrorResponse(session.req, err)
 		_ = p.writeResponse(session)
-		log.OnCloserError(session.res.Body, log.DEBUG)
+		closeAndLog(session.res.Body)
 
 		return err
 	}
 
 	remoteConn := conn
-	defer log.OnCloserError(remoteConn, log.DEBUG)
+	defer closeAndLog(remoteConn)
 
 	// If we're inside a MITMed connection, we should open a TLS connection
 	// instead.
@@ -426,7 +429,7 @@ func (p *Proxy) handleTunnel(session *Session) (err error) {
 			// TODO(ameshkov): Consider adding to invalidTLSHosts.
 			// We should do this if this happens a couple of times in a short
 			// period of time.
-			log.Error("id=%s: failed to handshake with the server: %v", session.ID(), err)
+			slog.Error("failed to handshake with the server", "id", session.ID(), "error", err)
 
 			return err
 		}
@@ -438,7 +441,7 @@ func (p *Proxy) handleTunnel(session *Session) (err error) {
 	// Write the original request to the connection.
 	err = session.req.Write(remoteConn)
 	if err != nil {
-		log.Error("id=%s: failed to write request: %v", session.ID(), err)
+		slog.Error("failed to write request", "id", session.ID(), "error", err)
 
 		return err
 	}
@@ -449,41 +452,41 @@ func (p *Proxy) handleTunnel(session *Session) (err error) {
 	go copyConnectTunnel(session, remoteConn, session.ctx.conn, donec)
 	go copyConnectTunnel(session, session.ctx.conn, remoteConn, donec)
 
-	log.Debug("id=%s: established tunnel, proxying traffic", session.ID())
+	slog.Debug("established tunnel, proxying traffic", "id", session.ID())
 	<-donec
 	<-donec
-	log.Debug("id=%s: closed tunnel", session.ID())
+	slog.Debug("closed tunnel", "id", session.ID())
 
 	return errClose
 }
 
 // handleConnect processes HTTP CONNECT requests.
 func (p *Proxy) handleConnect(session *Session) (err error) {
-	log.Debug("id=%s: connecting to host: %s", session.ID(), session.req.URL.Host)
+	slog.Debug("connecting to host:", "id", session.ID(), "value", session.req.URL.Host)
 
 	// TODO(ameshkov): find a way to use remoteConn when the request is MITMed.
 	remoteConn, err := p.connect(session, "tcp", session.RemoteAddr())
 	if remoteConn != nil {
-		defer log.OnCloserError(remoteConn, log.DEBUG)
+		defer closeAndLog(remoteConn)
 	}
 
 	if err != nil {
-		log.Error("id=%s: failed to connect to %s: %v", session.ID(), session.req.URL.Host, err)
+		slog.Error("failed to connect to", "id", session.ID(), "host", session.req.URL.Host, "error", err)
 		p.raiseOnError(session, err)
 
 		session.res = proxyutil.NewErrorResponse(session.req, err)
 		_ = p.writeResponse(session)
-		defer log.OnCloserError(session.res.Body, log.DEBUG)
+		defer closeAndLog(session.res.Body)
 
 		return err
 	}
 
 	if p.canMITM(session.req.URL.Host) {
-		log.Debug("id=%s: attempting MITM for connection", session.ID())
+		slog.Debug("attempting MITM for connection", "id", session.ID())
 		session.res = proxyutil.NewResponse(http.StatusOK, nil, session.req)
 		err = p.writeResponse(session)
 
-		log.OnCloserError(session.res.Body, log.DEBUG)
+		closeAndLog(session.res.Body)
 
 		if err != nil {
 			return err
@@ -491,7 +494,7 @@ func (p *Proxy) handleConnect(session *Session) (err error) {
 
 		b := make([]byte, 1)
 		if _, err = session.ctx.localRW.Read(b); err != nil {
-			log.Error("id=%s: error peeking message through CONNECT tunnel to determine type: %v", session.ID(), err)
+			slog.Error("error peeking message through CONNECT tunnel to determine type", "id", session.ID(), "error", err)
 			return err
 		}
 
@@ -516,7 +519,7 @@ func (p *Proxy) handleConnect(session *Session) (err error) {
 				// TODO(ameshkov): Consider adding to invalidTLSHosts.
 				// We should do this if this happens a couple of times in a
 				// short period of time.
-				log.Error("id=%s: failed to handshake with the client: %v", session.ID(), err)
+				slog.Error("failed to handshake with the client", "id", session.ID(), "error", err)
 
 				return err
 			}
@@ -536,7 +539,7 @@ func (p *Proxy) handleConnect(session *Session) (err error) {
 	}
 
 	session.res = proxyutil.NewResponse(http.StatusOK, nil, session.req)
-	defer log.OnCloserError(session.res.Body, log.DEBUG)
+	defer closeAndLog(session.res.Body)
 
 	session.res.ContentLength = -1
 	err = p.writeResponse(session)
@@ -550,10 +553,10 @@ func (p *Proxy) handleConnect(session *Session) (err error) {
 	go copyConnectTunnel(session, remoteConn, session.ctx.conn, donec)
 	go copyConnectTunnel(session, session.ctx.conn, remoteConn, donec)
 
-	log.Debug("id=%s: established CONNECT tunnel, proxying traffic", session.ID())
+	slog.Debug("established CONNECT tunnel, proxying traffic", "id", session.ID())
 	<-donec
 	<-donec
-	log.Debug("id=%s: closed CONNECT tunnel", session.ID())
+	slog.Debug("closed CONNECT tunnel", "id", session.ID())
 
 	return errClose
 }
@@ -562,16 +565,16 @@ func (p *Proxy) handleConnect(session *Session) (err error) {
 // finishing to the "donec" channel.
 func copyConnectTunnel(session *Session, w io.Writer, r io.Reader, donec chan<- bool) {
 	if _, err := io.Copy(w, r); err != nil && !isCloseable(err) {
-		log.Error("id=%s: failed to tunnel: %v", session.ID(), err)
+		slog.Error("failed to tunnel", "id", session.ID(), "error", err)
 	}
 
-	log.Debug("id=%s: tunnel finished copying", session.ID())
+	slog.Debug("tunnel finished copying", "id", session.ID())
 	donec <- true
 }
 
 // readRequest reads incoming http request.
 func (p *Proxy) readRequest(ctx *Context) (req *http.Request, err error) {
-	log.Debug("id=%s: waiting for request", ctx.ID())
+	slog.Debug("waiting for request", "id", ctx.ID())
 
 	reqc := make(chan *http.Request, 1)
 	errc := make(chan error, 1)
@@ -586,9 +589,9 @@ func (p *Proxy) readRequest(ctx *Context) (req *http.Request, err error) {
 		r, readErr := http.ReadRequest(ctx.localRW.Reader)
 		if readErr != nil {
 			if isCloseable(readErr) {
-				log.Debug("id=%s: connection closed prematurely: %v", ctx.ID(), readErr)
+				slog.Debug("connection closed prematurely", "id", ctx.ID(), "error", readErr)
 			} else {
-				log.Debug("id=%s: failed to read request: %v", ctx.ID(), readErr)
+				slog.Debug("failed to read request", "id", ctx.ID(), "error", readErr)
 			}
 
 			errc <- readErr
@@ -615,14 +618,14 @@ func (p *Proxy) writeResponse(session *Session) (err error) {
 		res := p.OnResponse(session)
 		if res != nil {
 			origBody := res.Body
-			defer log.OnCloserError(origBody, log.DEBUG)
-			log.Debug("id=%s: response was overridden by: %s", session.ID(), res.Status)
+			defer closeAndLog(origBody)
+			slog.Debug("response was overridden by:", "id", session.ID(), "value", res.Status)
 			session.res = res
 		}
 	}
 
 	if err = session.res.Write(session.ctx.localRW); err != nil {
-		log.Error(
+		slog.Error(
 			"id=%s: got error while writing response back to client: %v",
 			session.ID(),
 			err,
@@ -630,7 +633,7 @@ func (p *Proxy) writeResponse(session *Session) (err error) {
 	}
 
 	if err = session.ctx.localRW.Flush(); err != nil {
-		log.Error(
+		slog.Error(
 			"id=%s: got error while flushing response back to client: %v",
 			session.ID(),
 			err,
@@ -649,12 +652,12 @@ func (p *Proxy) writeResponse(session *Session) (err error) {
 //  2. When the proxy bypasses data from the client to the remote endpoint.
 //     For instance, it could happen when there's a WebSocket connection.
 func (p *Proxy) connect(session *Session, proto string, addr string) (conn net.Conn, err error) {
-	log.Debug("id=%s: connecting to %s://%s", session.ID(), proto, addr)
+	slog.Debug("connecting to %s://%s", "id", session.ID(), proto, addr)
 
 	if p.OnConnect != nil {
 		conn = p.OnConnect(session, proto, addr)
 		if conn != nil {
-			log.Debug("id=%s: connection was overridden", session.ID())
+			slog.Debug("connection was overridden", "id", session.ID())
 
 			return conn, nil
 		}
@@ -662,7 +665,7 @@ func (p *Proxy) connect(session *Session, proto string, addr string) (conn net.C
 
 	host, _, err := net.SplitHostPort(addr)
 	if err == nil && host == p.APIHost {
-		log.Debug("id=%s: connecting to the API host, return dummy connection", session.ID())
+		slog.Debug("connecting to the API host, return dummy connection", "id", session.ID())
 
 		return &proxyutil.NoopConn{}, nil
 	}
@@ -703,7 +706,7 @@ func (p *Proxy) raiseOnError(session *Session, err error) {
 }
 
 // canMITM checks if we can perform MITM for this host.
-func (p *Proxy) canMITM(hostname string) (ok bool) {
+func (p *Proxy) canMITM(hostname string) bool {
 	if p.MITMConfig == nil {
 		return false
 	}
@@ -716,7 +719,7 @@ func (p *Proxy) canMITM(hostname string) (ok bool) {
 
 	// TODO(ameshkov): change this, should be exposed via a callback.
 	if port != "443" {
-		log.Debug("do not attempt to MITM connections to a port different from 443")
+		slog.Debug("do not attempt to MITM connections to a port different from 443")
 
 		return false
 	}

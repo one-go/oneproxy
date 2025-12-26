@@ -11,14 +11,14 @@ var errClose = errors.New("closing connection")
 
 // isCloseable checks if the error signals about connection being closed
 // or the proxy shutting down.
-func isCloseable(err error) (ok bool) {
-	// TODO(ameshkov): use errors.Is.
-	if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+func isCloseable(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
 
-	switch err {
-	case io.EOF, io.ErrClosedPipe, errClose, errShutdown:
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, errClose) || errors.Is(err, errShutdown) {
 		return true
 	}
 

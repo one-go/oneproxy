@@ -1,12 +1,10 @@
 module github.com/AdguardTeam/gomitmproxy
 
-go 1.20
+go 1.25.5
 
 require (
-	github.com/AdguardTeam/golibs v0.13.2
-	github.com/pkg/errors v0.9.1
-	github.com/stretchr/testify v1.8.2
-	golang.org/x/text v0.8.0
+	github.com/stretchr/testify v1.11.1
+	golang.org/x/text v0.32.0
 )
 
 require (
