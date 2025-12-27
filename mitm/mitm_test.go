@@ -11,7 +11,7 @@ import (
 )
 
 func TestMITM(t *testing.T) {
-	ca, privateKey, err := NewAuthority("gomitmproxy ca", "gomitmproxy", 24*time.Hour)
+	ca, privateKey, err := NewAuthority("oneproxy ca", "oneproxy", 24*time.Hour)
 
 	assert.Nil(t, err)
 	assert.NotNil(t, ca)

@@ -1,5 +1,5 @@
-// Package gomitmproxy implements a configurable mitm proxy wring purely in go.
-package gomitmproxy
+// Package oneproxy implements a configurable mitm proxy wring purely in go.
+package oneproxy
 
 import (
 	"bufio"
@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/AdguardTeam/gomitmproxy/proxyutil"
+	"github.com/fishioon/oneproxy/proxyutil"
 )
 
 var errClientCertRequested = errors.New("tls: client cert authentication unsupported")
@@ -243,16 +243,9 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 	slog.Debug("handle request", "id", session.ID(), "value", "value", origReq.Method, origReq.URL.String())
 
 	customRes := false
-	if p.OnRequest != nil {
-		newReq, newRes := p.OnRequest(session)
-		if newReq != nil {
-			slog.Debug("request was overridden by:", "id", session.ID(), "value", newReq.URL.String())
-			session.req = newReq
-		}
-		if newRes != nil {
-			slog.Debug("response was overridden by:", "id", session.ID(), "value", newRes.Status)
-			session.res = newRes
-			customRes = true
+	for _, m := range p.Middlewares {
+		if !m.OnRequest(session) {
+			break
 		}
 	}
 
@@ -275,7 +268,7 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 				// Do not return any error here as we must keep the connection
 				// alive. When the client receives 407 error, it can write
 				// another request with user credentials to the same connection.
-				// See https://github.com/AdguardTeam/gomitmproxy/pull/19.
+				// See https://github.com/fishioon/oneproxy/pull/19.
 				return nil
 			}
 		}
@@ -334,7 +327,7 @@ func (p *Proxy) handleRequest(ctx *Context) (err error) {
 	return nil
 }
 
-// handleAPIRequest handles a request to gomitmproxy's API.
+// handleAPIRequest handles a request to oneproxy's API.
 func (p *Proxy) handleAPIRequest(session *Session) (err error) {
 	if session.req.URL.Path == "/cert.crt" && p.MITMConfig != nil {
 		// serve ca
@@ -614,14 +607,8 @@ func (p *Proxy) readRequest(ctx *Context) (req *http.Request, err error) {
 
 // writeResponse writes the response from session.res to the local client.
 func (p *Proxy) writeResponse(session *Session) (err error) {
-	if p.OnResponse != nil {
-		res := p.OnResponse(session)
-		if res != nil {
-			origBody := res.Body
-			defer closeAndLog(origBody)
-			slog.Debug("response was overridden by:", "id", session.ID(), "value", res.Status)
-			session.res = res
-		}
+	for _, m := range p.Middlewares {
+		m.OnResponse(session)
 	}
 
 	if err = session.res.Write(session.ctx.localRW); err != nil {
@@ -653,15 +640,6 @@ func (p *Proxy) writeResponse(session *Session) (err error) {
 //     For instance, it could happen when there's a WebSocket connection.
 func (p *Proxy) connect(session *Session, proto string, addr string) (conn net.Conn, err error) {
 	slog.Debug("connecting to %s://%s", "id", session.ID(), proto, addr)
-
-	if p.OnConnect != nil {
-		conn = p.OnConnect(session, proto, addr)
-		if conn != nil {
-			slog.Debug("connection was overridden", "id", session.ID())
-
-			return conn, nil
-		}
-	}
 
 	host, _, err := net.SplitHostPort(addr)
 	if err == nil && host == p.APIHost {
@@ -700,9 +678,6 @@ func (p *Proxy) prepareRequest(req *http.Request, session *Session) {
 
 // raiseOnError calls Proxy.OnError callback if needed.
 func (p *Proxy) raiseOnError(session *Session, err error) {
-	if p.OnError != nil {
-		p.OnError(session, err)
-	}
 }
 
 // canMITM checks if we can perform MITM for this host.

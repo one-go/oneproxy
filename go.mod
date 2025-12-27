@@ -1,4 +1,4 @@
-module github.com/AdguardTeam/gomitmproxy
+module github.com/fishioon/oneproxy
 
 go 1.25.5
 

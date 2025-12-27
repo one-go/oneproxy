@@ -1,5 +1,5 @@
 // Package proxyutil contains different utility methods that will be helpful to
-// gomitmproxy users.
+// oneproxy users.
 package proxyutil
 
 import (
@@ -62,7 +62,7 @@ func NewErrorResponse(req *http.Request, err error) (resp *http.Response) {
 		date = time.Now().Format(http.TimeFormat)
 	}
 
-	w := fmt.Sprintf(`199 "gomitmproxy" %q %q`, err.Error(), date)
+	w := fmt.Sprintf(`199 "oneproxy" %q %q`, err.Error(), date)
 	resp.Header.Add("Warning", w)
 	return resp
 }

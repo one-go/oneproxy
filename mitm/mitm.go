@@ -162,7 +162,7 @@ func NewConfig(ca *x509.Certificate, privateKey *rsa.PrivateKey, storage CertsSt
 		privateKey:   priv,
 		keyID:        keyID,
 		validity:     time.Hour,
-		organization: "gomitmproxy",
+		organization: "oneproxy",
 		certsStorage: storage,
 		roots:        roots,
 	}, nil

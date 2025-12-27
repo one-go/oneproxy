@@ -1,4 +1,4 @@
-package gomitmproxy
+package oneproxy
 
 import (
 	"net/http"
@@ -25,7 +25,7 @@ func removeHopByHopHeaders(header http.Header) {
 	// Additional hop-by-hop headers may be specified in `Connection` headers.
 	// http://tools.ietf.org/html/draft-ietf-httpbis-p1-messaging-14#section-9.1
 	for _, vs := range header["Connection"] {
-		for _, v := range strings.Split(vs, ",") {
+		for v := range strings.SplitSeq(vs, ",") {
 			k := http.CanonicalHeaderKey(strings.TrimSpace(v))
 			header.Del(k)
 		}

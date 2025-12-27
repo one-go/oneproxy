@@ -1,24 +1,22 @@
-package gomitmproxy
+package oneproxy
 
 import (
 	"crypto/tls"
 	"net"
-	"net/http"
 
-	"github.com/AdguardTeam/gomitmproxy/mitm"
+	"github.com/fishioon/oneproxy/mitm"
 )
 
-// OnConnectFunc is a declaration of the Config.OnConnect handler.
-type OnConnectFunc func(session *Session, proto string, addr string) (conn net.Conn)
+// Middleware defines the interface for request/response middleware.
+type Middleware interface {
+	// OnRequest is called before the request is sent to the remote server.
+	// Return the modified request and optionally a response to short-circuit.
+	OnRequest(session *Session) bool
 
-// OnRequestFunc is a declaration of the Config.OnRequest handler.
-type OnRequestFunc func(session *Session) (req *http.Request, resp *http.Response)
-
-// OnResponseFunc is a declaration of the Config.OnResponse handler.
-type OnResponseFunc func(session *Session) (resp *http.Response)
-
-// OnErrorFunc is a declaration of the Config.OnError handler.
-type OnErrorFunc func(session *Session, err error)
+	// OnResponse is called after receiving the response from the remote server.
+	// Return the modified response.
+	OnResponse(session *Session)
+}
 
 // Config is the configuration of the Proxy.
 type Config struct {
@@ -42,7 +40,7 @@ type Config struct {
 	// MITMExceptions is a list of hostnames for which MITM will be disabled.
 	MITMExceptions []string
 
-	// APIHost is a name of the gomitmproxy API hostname. If it is not set, the
+	// APIHost is a name of the oneproxy API hostname. If it is not set, the
 	// API won't be exposed via HTTP.
 	//
 	// Here are the methods exposed:
@@ -50,37 +48,6 @@ type Config struct {
 	//   configured.
 	APIHost string
 
-	// OnConnect is called when the proxy tries to open a new net.Conn. This
-	// function allows hijacking the remote connection and replacing it with a
-	// different one.
-	//
-	// 1. When the proxy handles the HTTP CONNECT.
-	//    IMPORTANT: In this case we don't actually use the remote connections.
-	//    It is only used to check if the remote endpoint is available.
-	// 2. When the proxy bypasses data from the client to the remote endpoint.
-	//    For instance, it could happen when there's a WebSocket connection.
-	OnConnect OnConnectFunc
-
-	// OnRequest is called when the request has been just received, but has not
-	// been sent to the remote server.
-	//
-	// At this stage, it is possible to do the following things:
-	//   1. Modify or even replace the request.
-	//   2. Supply an HTTP response to be written to the client.
-	//
-	// Return nil instead of *http.Request or *http.Response to keep the
-	// original request / response.
-	//
-	// Note that even if you supply your own HTTP response here, the OnResponse
-	// handler will be called anyway!
-	OnRequest OnRequestFunc
-
-	// OnResponse is called when the response has been just received, but has
-	// not been sent to the local client. At this stage you can either keep the
-	// original response, or you can replace it with a new one.
-	OnResponse OnResponseFunc
-
-	// OnError is called if there's an issue with retrieving the response from
-	// the remote server.
-	OnError OnErrorFunc
+	// Middlewares is a chain of middleware to be executed for each request/response.
+	Middlewares []Middleware
 }

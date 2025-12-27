@@ -1,4 +1,4 @@
-package gomitmproxy
+package oneproxy
 
 import (
 	"errors"

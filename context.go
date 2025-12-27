@@ -1,4 +1,4 @@
-package gomitmproxy
+package oneproxy
 
 import (
 	"bufio"
@@ -36,9 +36,9 @@ type Context struct {
 	// localRW is a buffered read/writer to conn.
 	localRW *bufio.ReadWriter
 
-	// props is a map with custom properties that can be used by gomitmproxy to
+	// props is a map with custom properties that can be used by oneproxy to
 	// store additional context properties.
-	props map[string]interface{}
+	props map[string]any
 }
 
 // newContext creates a new Context instance.
@@ -55,7 +55,7 @@ func newContext(conn net.Conn, localRW *bufio.ReadWriter, parent *Session) (ctx 
 		parent:  parent,
 		conn:    conn,
 		localRW: localRW,
-		props:   map[string]interface{}{},
+		props:   map[string]any{},
 	}
 }
 
@@ -88,14 +88,14 @@ func (c *Context) SetDeadline(t time.Time) error {
 }
 
 // GetProp gets context property (previously saved using SetProp).
-func (c *Context) GetProp(key string) (v interface{}, ok bool) {
+func (c *Context) GetProp(key string) (v any, ok bool) {
 	v, ok = c.props[key]
 
 	return v, ok
 }
 
 // SetProp sets the context's property.
-func (c *Context) SetProp(key string, val interface{}) {
+func (c *Context) SetProp(key string, val any) {
 	c.props[key] = val
 }
 
@@ -117,9 +117,9 @@ type Session struct {
 	// res is the *http.Response that's being processed in this session.
 	res *http.Response
 
-	// props is a map with custom properties that can be used by gomitmproxy to
+	// props is a map with custom properties that can be used by oneproxy to
 	// store additional session properties.
-	props map[string]interface{}
+	props map[string]any
 }
 
 // newSession creates a new Session instance.
@@ -130,7 +130,7 @@ func newSession(ctx *Context, req *http.Request) (sess *Session) {
 		id:    sessionID,
 		ctx:   ctx,
 		req:   req,
-		props: map[string]interface{}{},
+		props: map[string]any{},
 	}
 }
 
@@ -155,14 +155,14 @@ func (s *Session) Ctx() *Context {
 }
 
 // GetProp gets session property (previously saved using SetProp).
-func (s *Session) GetProp(key string) (v interface{}, ok bool) {
+func (s *Session) GetProp(key string) (v any, ok bool) {
 	v, ok = s.props[key]
 
 	return v, ok
 }
 
 // SetProp sets a session's property.
-func (s *Session) SetProp(key string, val interface{}) {
+func (s *Session) SetProp(key string, val any) {
 	s.props[key] = val
 }
 

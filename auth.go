@@ -1,11 +1,11 @@
-package gomitmproxy
+package oneproxy
 
 import (
 	"encoding/base64"
 	"net/http"
 	"strings"
 
-	"github.com/AdguardTeam/gomitmproxy/proxyutil"
+	"github.com/fishioon/oneproxy/proxyutil"
 )
 
 // basicAuth returns an HTTP authorization header value according to RFC2617.
