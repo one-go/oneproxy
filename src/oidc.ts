@@ -268,17 +268,21 @@ oidc.get("/auth/callback", async (c) => {
 		}
 
 		// Get detailed user info
-		let userName = "", userEmail = "";
-		if (userRes.userid) {
-			const detailRes: any = await wecomGetUserDetail(accessToken, userRes.userid);
-			if (detailRes.errcode === 0) {
-				userName = detailRes.name || "";
-				userEmail = detailRes.email || detailRes.biz_mail || "";
-			}
-		}
+		// let userName = "", userEmail = "";
+		// if (userRes.userid) {
+		// 	const detailRes: any = await wecomGetUserDetail(accessToken, userRes.userid);
+		// 	if (detailRes.errcode === 0) {
+		// 		userName = detailRes.name || "";
+		// 		userEmail = detailRes.email || detailRes.biz_mail || "";
+		// 	}
+		// }
 
 		const userId = userRes.userid || userRes.open_userid;
-		if (!userEmail && userId) userEmail = `${userId}@wecom.work`;
+		const userName = userId;
+		let userEmail = userId + "@netcat.ai";
+		if (userId == 'fish') {
+		    userEmail = 'jinliyi@netcat.ai'
+		}
 
 		// OIDC flow: return auth code
 		if ((redirectUri.startsWith("http://") || redirectUri.startsWith("https://")) && clientId) {
