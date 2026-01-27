@@ -8,7 +8,7 @@
 	},
 	"devDependencies": {
 		"@types/bun": "latest",
-		"typescript": "5.9.3"
+		"typescript": "^5.9.3"
 	},
 	"scripts": {
 		"build": "bun build src/server.ts --target=bun --outdir=dist",

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { html } from "hono/html";
-import { auth } from "./auth.js";
+import { oidc, initKeys } from "./oidc.js";
 import { webhook } from "./webhook.js";
 
 const port = parseInt(process.env.PORT || "3000", 10);
@@ -71,9 +71,7 @@ app.get("/", (c) => {
 					font-weight: 400;
 					transition: background 0.3s;
 				}
-				.login-btn:hover {
-					background: #0077ed;
-				}
+				.login-btn:hover { background: #0077ed; }
 				.footer {
 					position: absolute;
 					bottom: 40px;
@@ -139,42 +137,14 @@ app.get("/dashboard", (c) => {
 	`);
 });
 
-// WebFinger for service discovery
-app.get("/.well-known/webfinger", (c) => {
-	const resource = c.req.query("resource");
-	if (!resource) {
-		return c.json({ error: "Missing resource parameter" }, 400);
-	}
-
-	const url = new URL(c.req.url);
-	const issuerUrl = `https://${url.host}`;
-
-	return c.json({
-		subject: resource,
-		links: [
-			{
-				rel: "http://openid.net/specs/connect/1.0/issuer",
-				href: issuerUrl,
-			},
-			{
-				rel: "authorization_endpoint",
-				href: `${issuerUrl}/auth/authorize`,
-			},
-		],
-	}, 200, {
-		"Content-Type": "application/jrd+json",
-		"Access-Control-Allow-Origin": "*",
-	});
-});
-
-// Mount auth routes
-app.route("/auth", auth);
+// Mount OIDC routes (includes .well-known and /auth/*)
+app.route("/", oidc);
 
 // Mount webhook routes
 app.route("/webhook", webhook);
 
+// Initialize OIDC keys on startup
+initKeys().then(() => console.log("OIDC keys initialized"));
+
 console.log(`Starting server on port ${port}...`);
-export default {
-	port,
-	fetch: app.fetch,
-};
+export default { port, fetch: app.fetch };

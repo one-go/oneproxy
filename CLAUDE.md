@@ -14,7 +14,7 @@ WeCom (企业微信) OAuth server for enterprise authentication.
 ## Architecture
 
 - `src/server.ts` - Main server with homepage and dashboard
-- `src/auth.ts` - OAuth routes (authorize, callback, logout)
+- `src/oidc.ts` - OIDC/OAuth routes (authorize, callback, token, userinfo, .well-known endpoints)
 
 ## Environment Variables
 
