@@ -25,6 +25,9 @@ services:
       - WECOM_CORP_ID=${WECOM_CORP_ID}
       - WECOM_AGENT_ID=${WECOM_AGENT_ID}
       - WECOM_CORP_SECRET=${WECOM_CORP_SECRET}
+      - JWT_SECRET=${JWT_SECRET}
+      - WECOM_WEBHOOK_URL=${WECOM_WEBHOOK_URL:-}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
     restart: unless-stopped
     networks:
       - netcat

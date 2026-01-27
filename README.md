@@ -1,4 +1,4 @@
-# OneAuth
+# Netcat
 
 WeCom (企业微信) OAuth server with GitHub webhook integration, powered by Bun + Hono.
 
