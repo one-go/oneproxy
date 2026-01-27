@@ -7,6 +7,59 @@ const agentId = process.env.WECOM_AGENT_ID!;
 const corpSecret = process.env.WECOM_CORP_SECRET!;
 const jwtSecret = process.env.JWT_SECRET!;
 
+// OIDC client credentials (for third-party like Tailscale)
+const oidcClientId = process.env.OIDC_CLIENT_ID;
+const oidcClientSecret = process.env.OIDC_CLIENT_SECRET;
+
+function verifyClient(clientId: string | undefined, clientSecret: string | undefined): boolean {
+	// If OIDC client is not configured, allow all (for internal use only)
+	if (!oidcClientId) return true;
+	// Verify client credentials
+	return clientId === oidcClientId && clientSecret === oidcClientSecret;
+}
+
+// WeCom access token cache
+let wecomTokenCache: { token: string; expiresAt: number } | null = null;
+
+async function getWeComAccessToken(): Promise<string> {
+	const now = Date.now();
+	// Return cached token if still valid (with 5 min buffer)
+	if (wecomTokenCache && wecomTokenCache.expiresAt > now + 5 * 60 * 1000) {
+		return wecomTokenCache.token;
+	}
+
+	const url = `https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${corpId}&corpsecret=${corpSecret}`;
+	console.log("[WeCom] Fetching access token");
+	const res: any = await fetch(url).then((r) => r.json());
+	console.log("[WeCom] gettoken response:", { errcode: res.errcode, errmsg: res.errmsg, expires_in: res.expires_in });
+
+	if (res.errcode !== 0) {
+		throw new Error(`WeCom gettoken failed: ${res.errmsg}`);
+	}
+
+	wecomTokenCache = {
+		token: res.access_token,
+		expiresAt: now + res.expires_in * 1000,
+	};
+	return res.access_token;
+}
+
+async function wecomGetUserInfo(accessToken: string, code: string): Promise<any> {
+	const url = `https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo?access_token=${accessToken}&code=${code}`;
+	console.log("[WeCom] Fetching user info for code:", code.slice(0, 8) + "...");
+	const res = await fetch(url).then((r) => r.json());
+	console.log("[WeCom] getuserinfo response:", res);
+	return res;
+}
+
+async function wecomGetUserDetail(accessToken: string, userid: string): Promise<any> {
+	const url = `https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=${accessToken}&userid=${userid}`;
+	console.log("[WeCom] Fetching user detail for:", userid);
+	const res = await fetch(url).then((r) => r.json());
+	console.log("[WeCom] user/get response:", res);
+	return res;
+}
+
 // OIDC RSA key pair for id_token signing
 let rsaKeyPair: CryptoKeyPair | null = null;
 let jwk: Record<string, unknown> | null = null;
@@ -203,60 +256,53 @@ oidc.get("/auth/callback", async (c) => {
 
 	if (!code || !state || state !== savedState) return c.redirect("/auth/authorize");
 
-	// Get WeCom access token
-	const tokenUrl = new URL("https://qyapi.weixin.qq.com/cgi-bin/gettoken");
-	tokenUrl.searchParams.set("corpid", corpId);
-	tokenUrl.searchParams.set("corpsecret", corpSecret);
-	const tokenRes: any = await fetch(tokenUrl.toString()).then((r) => r.json());
-	if (tokenRes.errcode !== 0) {
-		console.error("Failed to get access token:", tokenRes);
-		return c.redirect("/?error=token_failed");
-	}
+	try {
+		// Get WeCom access token (cached)
+		const accessToken = await getWeComAccessToken();
 
-	// Get user info
-	const userInfoUrl = new URL("https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo");
-	userInfoUrl.searchParams.set("access_token", tokenRes.access_token);
-	userInfoUrl.searchParams.set("code", code);
-	const userRes: any = await fetch(userInfoUrl.toString()).then((r) => r.json());
-	if (userRes.errcode !== 0) {
-		console.error("Failed to get user info:", userRes);
-		return c.redirect("/?error=userinfo_failed");
-	}
-
-	// Get detailed user info
-	let userName = "", userEmail = "";
-	if (userRes.userid) {
-		const detailUrl = new URL("https://qyapi.weixin.qq.com/cgi-bin/user/get");
-		detailUrl.searchParams.set("access_token", tokenRes.access_token);
-		detailUrl.searchParams.set("userid", userRes.userid);
-		const detailRes: any = await fetch(detailUrl.toString()).then((r) => r.json());
-		if (detailRes.errcode === 0) {
-			userName = detailRes.name || "";
-			userEmail = detailRes.email || detailRes.biz_mail || "";
+		// Get user info
+		const userRes: any = await wecomGetUserInfo(accessToken, code);
+		if (userRes.errcode !== 0) {
+			console.error("[WeCom] Failed to get user info:", userRes);
+			return c.redirect("/?error=userinfo_failed");
 		}
+
+		// Get detailed user info
+		let userName = "", userEmail = "";
+		if (userRes.userid) {
+			const detailRes: any = await wecomGetUserDetail(accessToken, userRes.userid);
+			if (detailRes.errcode === 0) {
+				userName = detailRes.name || "";
+				userEmail = detailRes.email || detailRes.biz_mail || "";
+			}
+		}
+
+		const userId = userRes.userid || userRes.open_userid;
+		if (!userEmail && userId) userEmail = `${userId}@wecom.work`;
+
+		// OIDC flow: return auth code
+		if ((redirectUri.startsWith("http://") || redirectUri.startsWith("https://")) && clientId) {
+			const authCode = await encodeAuthCode({ userId, email: userEmail, name: userName, clientId, redirectUri, nonce });
+			const redirectUrl = new URL(redirectUri);
+			redirectUrl.searchParams.set("code", authCode);
+			redirectUrl.searchParams.set("state", state);
+			console.log("[OIDC] Redirecting to:", redirectUrl.origin + redirectUrl.pathname);
+			return c.redirect(redirectUrl.toString());
+		}
+
+		// Internal flow: set session cookie
+		const now = Math.floor(Date.now() / 1000);
+		const token = await sign({
+			sub: userId, userId: userRes.userid, openId: userRes.open_userid, deviceId: userRes.device_id,
+			iat: now, exp: now + 7 * 24 * 60 * 60,
+		}, jwtSecret);
+		setCookie(c, "token", token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
+
+		return c.redirect(redirectUri);
+	} catch (err) {
+		console.error("[WeCom] Error in callback:", err);
+		return c.redirect("/?error=wecom_error");
 	}
-
-	const userId = userRes.userid || userRes.open_userid;
-	if (!userEmail && userId) userEmail = `${userId}@wecom.work`;
-
-	// OIDC flow: return auth code
-	if ((redirectUri.startsWith("http://") || redirectUri.startsWith("https://")) && clientId) {
-		const authCode = await encodeAuthCode({ userId, email: userEmail, name: userName, clientId, redirectUri, nonce });
-		const redirectUrl = new URL(redirectUri);
-		redirectUrl.searchParams.set("code", authCode);
-		redirectUrl.searchParams.set("state", state);
-		return c.redirect(redirectUrl.toString());
-	}
-
-	// Internal flow: set session cookie
-	const now = Math.floor(Date.now() / 1000);
-	const token = await sign({
-		sub: userId, userId: userRes.userid, openId: userRes.open_userid, deviceId: userRes.device_id,
-		iat: now, exp: now + 7 * 24 * 60 * 60,
-	}, jwtSecret);
-	setCookie(c, "token", token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
-
-	return c.redirect(redirectUri);
 });
 
 // OIDC Token endpoint
@@ -268,12 +314,21 @@ oidc.post("/auth/token", async (c) => {
 		? await c.req.json()
 		: await c.req.parseBody() as Record<string, string>;
 
-	const { grant_type, code, redirect_uri, client_id } = body;
+	const { grant_type, code, redirect_uri, client_id, client_secret } = body;
 
+	// Extract client credentials from Authorization header or body
 	let authClientId = client_id;
+	let authClientSecret = client_secret;
 	const authHeader = c.req.header("authorization");
 	if (authHeader?.startsWith("Basic ")) {
-		authClientId = authClientId || atob(authHeader.slice(6)).split(":")[0];
+		const [id, secret] = atob(authHeader.slice(6)).split(":");
+		authClientId = authClientId || id;
+		authClientSecret = authClientSecret || secret;
+	}
+
+	// Verify client credentials
+	if (!verifyClient(authClientId, authClientSecret)) {
+		return c.json({ error: "invalid_client", error_description: "Invalid client credentials" }, 401);
 	}
 
 	if (grant_type !== "authorization_code") return c.json({ error: "unsupported_grant_type" }, 400);

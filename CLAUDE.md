@@ -22,6 +22,8 @@ WeCom (企业微信) OAuth server for enterprise authentication.
 - `WECOM_AGENT_ID` - Application Agent ID
 - `WECOM_CORP_SECRET` - Application Secret
 - `JWT_SECRET` - Secret for signing JWT tokens
+- `OIDC_CLIENT_ID` - (Optional) OIDC client ID for third-party services like Tailscale
+- `OIDC_CLIENT_SECRET` - (Optional) OIDC client secret
 
 ## Coding Conventions
 

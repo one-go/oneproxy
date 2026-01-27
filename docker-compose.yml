@@ -28,6 +28,8 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - WECOM_WEBHOOK_URL=${WECOM_WEBHOOK_URL:-}
       - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
     restart: unless-stopped
     networks:
       - netcat
