@@ -141,10 +141,10 @@ function base64UrlEncode(data: Uint8Array | string): string {
 	return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function base64UrlDecode(str: string): string {
-	const padded = str + "=".repeat((4 - str.length % 4) % 4);
-	return atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
-}
+// function base64UrlDecode(str: string): string {
+// 	const padded = str + "=".repeat((4 - str.length % 4) % 4);
+// 	return atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+// }
 
 async function signRsaJwt(payload: Record<string, unknown>): Promise<string> {
 	if (!rsaPrivateKey) {
@@ -238,7 +238,7 @@ export function createOidcRoutes() {
 		const resource = c.req.query("resource");
 		if (!resource) return c.json({ error: "Missing resource parameter" }, 400);
 
-		const issuer = `https://${new URL(c.req.url).host}`;
+		const issuer = c.env.OIDC_ISSUER;
 		return c.json({
 			subject: resource,
 			links: [{ rel: "http://openid.net/specs/connect/1.0/issuer", href: issuer }],
@@ -247,7 +247,7 @@ export function createOidcRoutes() {
 
 	// OIDC Discovery
 	oidc.get("/.well-known/openid-configuration", (c) => {
-		const issuer = `https://${new URL(c.req.url).host}`;
+		const issuer = c.env.OIDC_ISSUER;
 		return c.json({
 			issuer,
 			authorization_endpoint: `${issuer}/auth/authorize`,
@@ -314,6 +314,7 @@ export function createOidcRoutes() {
 		const corpId = c.env.WECOM_CORP_ID;
 		const corpSecret = c.env.WECOM_CORP_SECRET;
 		const jwtSecret = c.env.JWT_SECRET;
+		const issuer = c.env.OIDC_ISSUER;
 
 		const code = c.req.query("code");
 		const state = c.req.query("state");
@@ -346,7 +347,10 @@ export function createOidcRoutes() {
 				return c.redirect("/?error=no_userid");
 			}
 			const userName = userId;
-			const userEmail = userId + "@netcat.ai";
+			let userEmail = userId + "@netcat.ai";
+			if (userId == "fish") {
+					userEmail = "jinliyi@netcat.ai";
+			}
 
 			// OIDC flow: return auth code
 			if ((redirectUri.startsWith("http://") || redirectUri.startsWith("https://")) && clientId) {
@@ -361,7 +365,7 @@ export function createOidcRoutes() {
 			// Internal flow: set session cookie
 			const now = Math.floor(Date.now() / 1000);
 			const token = await sign({
-				sub: userId, userId: userRes.userid, openId: userRes.open_userid, deviceId: userRes.device_id,
+				sub: issuer, email: userEmail, name: userId,
 				iat: now, exp: now + 7 * 24 * 60 * 60,
 			}, jwtSecret);
 			setCookie(c, "token", token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
@@ -379,7 +383,7 @@ export function createOidcRoutes() {
 		const oidcClientId = c.env.OIDC_CLIENT_ID;
 		const oidcClientSecret = c.env.OIDC_CLIENT_SECRET;
 
-		const issuer = `https://${new URL(c.req.url).host}`;
+		const issuer = c.env.OIDC_ISSUER;
 
 		const contentType = c.req.header("content-type") || "";
 		const body = contentType.includes("application/json")
