@@ -223,6 +223,11 @@ function isWeComClient(userAgent: string | undefined): boolean {
 	return userAgent ? /wxwork/i.test(userAgent) : false;
 }
 
+function isMobileDevice(userAgent: string | undefined): boolean {
+	if (!userAgent) return false;
+	return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+}
+
 function verifyClient(oidcClientId: string | undefined, oidcClientSecret: string | undefined, clientId: string | undefined, clientSecret: string | undefined): boolean {
 	// If OIDC client is not configured, allow all (for internal use only)
 	if (!oidcClientId) return true;
@@ -288,7 +293,10 @@ export function createOidcRoutes() {
 		if (nonce) setCookie(c, "oauth_nonce", nonce, { httpOnly: true, secure: true, sameSite: "Lax", path: "/auth/", maxAge: 600 });
 
 		let authorization: URL;
-		if (isWeComClient(c.req.header("user-agent"))) {
+		const userAgent = c.req.header("user-agent");
+
+		if (isWeComClient(userAgent)) {
+			// 企业微信客户端：使用 OAuth2 静默授权
 			authorization = new URL("https://open.weixin.qq.com/connect/oauth2/authorize");
 			authorization.searchParams.set("appid", corpId);
 			authorization.searchParams.set("redirect_uri", callbackUri);
@@ -297,7 +305,35 @@ export function createOidcRoutes() {
 			authorization.searchParams.set("state", state);
 			authorization.searchParams.set("agentid", agentId);
 			authorization.hash = "wechat_redirect";
+		} else if (isMobileDevice(userAgent)) {
+			// 手机浏览器：显示提示页面，引导用户在企业微信中打开
+			const currentUrl = c.req.url;
+			return c.html(`<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>请在企业微信中打开</title>
+	<style>
+		body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 40px 20px; text-align: center; background: #f5f5f5; }
+		.card { background: white; border-radius: 12px; padding: 30px; max-width: 400px; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+		h1 { font-size: 20px; margin-bottom: 16px; }
+		p { color: #666; margin-bottom: 24px; }
+		.btn { display: inline-block; background: #07c160; color: white; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-weight: 500; }
+		.tip { margin-top: 24px; font-size: 14px; color: #999; }
+	</style>
+</head>
+<body>
+	<div class="card">
+		<h1>请在企业微信中打开</h1>
+		<p>此页面需要在企业微信中打开才能完成登录</p>
+		<a class="btn" href="wxwork://message">打开企业微信</a>
+		<p class="tip">或复制当前链接，在企业微信中打开</p>
+	</div>
+</body>
+</html>`);
 		} else {
+			// PC 浏览器：扫码登录
 			authorization = new URL("https://login.work.weixin.qq.com/wwlogin/sso/login");
 			authorization.searchParams.set("login_type", "CorpApp");
 			authorization.searchParams.set("appid", corpId);
