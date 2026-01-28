@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>私云助理</title>
+	<style>
+		* { margin: 0; padding: 0; box-sizing: border-box; }
+		body {
+			font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+			min-height: 100vh;
+			background: #fbfbfd;
+			color: #1d1d1f;
+			-webkit-font-smoothing: antialiased;
+		}
+		.hero {
+			min-height: 100vh;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			padding: 0 24px;
+		}
+		h1 {
+			font-size: 56px;
+			font-weight: 600;
+			letter-spacing: -0.015em;
+			margin-bottom: 12px;
+			background: linear-gradient(90deg, #1d1d1f 0%, #424245 100%);
+			-webkit-background-clip: text;
+			-webkit-text-fill-color: transparent;
+			background-clip: text;
+		}
+		.subtitle {
+			font-size: 21px;
+			font-weight: 400;
+			color: #86868b;
+			margin-bottom: 40px;
+			max-width: 500px;
+			text-align: center;
+			line-height: 1.4;
+		}
+		.login-btn {
+			display: inline-block;
+			padding: 18px 32px;
+			background: #0071e3;
+			color: #fff;
+			text-decoration: none;
+			border-radius: 980px;
+			font-size: 17px;
+			font-weight: 400;
+			transition: background 0.3s;
+		}
+		.login-btn:hover { background: #0077ed; }
+		.footer {
+			position: absolute;
+			bottom: 40px;
+			font-size: 12px;
+			color: #86868b;
+		}
+	</style>
+</head>
+<body>
+	<div class="hero">
+		<h1>私云助理</h1>
+		<p class="subtitle">企业智能服务平台</p>
+		<a href="/auth/authorize" class="login-btn">使用企业微信登录</a>
+	</div>
+	<div class="footer">安全认证由企业微信提供</div>
+</body>
+</html>
