@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { Bindings } from "./types.js";
+import type { AppEnv } from "./types";
 
 // Verify GitHub webhook signature
 async function verifyGitHubSignature(secret: string, payload: string, signature: string | undefined): Promise<boolean> {
@@ -24,6 +24,11 @@ async function verifyGitHubSignature(secret: string, payload: string, signature:
 	return signature === expectedSignature;
 }
 
+interface WeComWebhookResponse {
+	errcode: number;
+	errmsg: string;
+}
+
 async function sendWeComMessage(webhookUrl: string, message: object) {
 	if (!webhookUrl) {
 		console.error("WECOM_WEBHOOK_URL not configured");
@@ -35,7 +40,7 @@ async function sendWeComMessage(webhookUrl: string, message: object) {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(message),
 		});
-		const result: any = await res.json();
+		const result = await res.json() as WeComWebhookResponse;
 		if (result.errcode !== 0) {
 			console.error("Failed to send WeCom message:", result);
 		}
@@ -45,7 +50,7 @@ async function sendWeComMessage(webhookUrl: string, message: object) {
 }
 
 export function createWebhookRoutes() {
-	const webhook = new Hono<{ Bindings: Bindings }>();
+	const webhook = new Hono<AppEnv>();
 
 	// GitHub webhook handler
 	webhook.post("/github", async (c) => {

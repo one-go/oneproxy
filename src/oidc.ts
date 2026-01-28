@@ -1,7 +1,23 @@
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { sign } from "hono/jwt";
-import type { Bindings } from "./types.js";
+import { sign, verify } from "hono/jwt";
+import type { AppEnv } from "./types";
+
+// WeCom API response types
+interface WeComTokenResponse {
+	errcode: number;
+	errmsg: string;
+	access_token?: string;
+	expires_in?: number;
+}
+
+interface WeComUserInfoResponse {
+	errcode: number;
+	errmsg: string;
+	userid?: string;
+	open_userid?: string;
+	device_id?: string;
+}
 
 // WeCom access token cache
 let wecomTokenCache: { token: string; expiresAt: number } | null = null;
@@ -15,10 +31,10 @@ async function getWeComAccessToken(corpId: string, corpSecret: string): Promise<
 
 	const url = `https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${corpId}&corpsecret=${corpSecret}`;
 	console.log("[WeCom] Fetching access token");
-	const res: any = await fetch(url).then((r) => r.json());
+	const res = await fetch(url).then((r) => r.json()) as WeComTokenResponse;
 	console.log("[WeCom] gettoken response:", { errcode: res.errcode, errmsg: res.errmsg, expires_in: res.expires_in });
 
-	if (res.errcode !== 0) {
+	if (res.errcode !== 0 || !res.access_token || !res.expires_in) {
 		throw new Error(`WeCom gettoken failed: ${res.errmsg}`);
 	}
 
@@ -29,35 +45,95 @@ async function getWeComAccessToken(corpId: string, corpSecret: string): Promise<
 	return res.access_token;
 }
 
-async function wecomGetUserInfo(accessToken: string, code: string): Promise<any> {
+async function wecomGetUserInfo(accessToken: string, code: string): Promise<WeComUserInfoResponse> {
 	const url = `https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo?access_token=${accessToken}&code=${code}`;
 	console.log("[WeCom] Fetching user info for code:", code.slice(0, 8) + "...");
-	const res = await fetch(url).then((r) => r.json());
+	const res = await fetch(url).then((r) => r.json()) as WeComUserInfoResponse;
 	console.log("[WeCom] getuserinfo response:", res);
 	return res;
 }
 
 // OIDC RSA key pair for id_token signing
-let rsaKeyPair: CryptoKeyPair | null = null;
+let rsaPrivateKey: CryptoKey | null = null;
 let jwk: Record<string, unknown> | null = null;
 let kid: string | null = null;
 
-async function initKeys() {
-	if (rsaKeyPair) return;
+interface RsaJwk {
+	kty?: string;
+	n?: string;
+	e?: string;
+	d?: string;
+	p?: string;
+	q?: string;
+	dp?: string;
+	dq?: string;
+	qi?: string;
+	kid?: string;
+	use?: string;
+	alg?: string;
+}
 
-	rsaKeyPair = await crypto.subtle.generateKey(
-		{
-			name: "RSASSA-PKCS1-v1_5",
-			modulusLength: 2048,
-			publicExponent: new Uint8Array([1, 0, 1]),
-			hash: "SHA-256",
-		},
-		true,
-		["sign", "verify"]
-	);
+async function initKeys(rsaPrivateKeyJwk?: string) {
+	if (rsaPrivateKey) return;
 
-	jwk = await crypto.subtle.exportKey("jwk", rsaKeyPair.publicKey) as Record<string, unknown>;
-	kid = crypto.randomUUID();
+	const isDev = process.env.NODE_ENV !== "production";
+
+	if (rsaPrivateKeyJwk) {
+		// Load from environment variable
+		const privateJwk: RsaJwk = JSON.parse(rsaPrivateKeyJwk);
+		kid = privateJwk.kid || crypto.randomUUID();
+
+		rsaPrivateKey = await crypto.subtle.importKey(
+			"jwk",
+			privateJwk,
+			{ name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+			true,
+			["sign"]
+		);
+
+		// Derive public key JWK (remove private components)
+		const exportedJwk = await crypto.subtle.exportKey("jwk", rsaPrivateKey);
+		jwk = {
+			kty: exportedJwk.kty,
+			n: exportedJwk.n,
+			e: exportedJwk.e,
+		};
+
+		console.log("[OIDC] Loaded RSA key from environment (kid:", kid, ")");
+	} else if (isDev) {
+		// Development: generate new key (with warning)
+		console.warn("[OIDC] WARNING: Generating temporary RSA key. Set RSA_PRIVATE_KEY_JWK for production.");
+
+		const keyPair = await crypto.subtle.generateKey(
+			{
+				name: "RSASSA-PKCS1-v1_5",
+				modulusLength: 2048,
+				publicExponent: new Uint8Array([1, 0, 1]),
+				hash: "SHA-256",
+			},
+			true,
+			["sign", "verify"]
+		);
+
+		rsaPrivateKey = keyPair.privateKey;
+		const exportedPublicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+		jwk = {
+			kty: exportedPublicJwk.kty,
+			n: exportedPublicJwk.n,
+			e: exportedPublicJwk.e,
+		};
+		kid = crypto.randomUUID();
+
+		// Print the private key JWK for user to save
+		const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey) as RsaJwk;
+		privateJwk.kid = kid;
+		privateJwk.use = "sig";
+		privateJwk.alg = "RS256";
+		console.log("[OIDC] Generated RSA key. To persist, set RSA_PRIVATE_KEY_JWK to:");
+		console.log(JSON.stringify(privateJwk));
+	} else {
+		throw new Error("RSA_PRIVATE_KEY_JWK is required in production");
+	}
 }
 
 function base64UrlEncode(data: Uint8Array | string): string {
@@ -71,7 +147,9 @@ function base64UrlDecode(str: string): string {
 }
 
 async function signRsaJwt(payload: Record<string, unknown>): Promise<string> {
-	await initKeys();
+	if (!rsaPrivateKey) {
+		throw new Error("RSA key not initialized");
+	}
 
 	const header = { alg: "RS256", typ: "JWT", kid };
 	const encodedHeader = base64UrlEncode(JSON.stringify(header));
@@ -80,7 +158,7 @@ async function signRsaJwt(payload: Record<string, unknown>): Promise<string> {
 
 	const signature = await crypto.subtle.sign(
 		"RSASSA-PKCS1-v1_5",
-		rsaKeyPair!.privateKey,
+		rsaPrivateKey,
 		new TextEncoder().encode(signingInput)
 	);
 
@@ -101,20 +179,25 @@ async function encodeAuthCode(jwtSecret: string, data: {
 	return await sign(payload, jwtSecret);
 }
 
-// Decode auth code JWT
-function decodeAuthCode(code: string): {
+// Decode and verify auth code JWT
+async function decodeAuthCode(code: string, jwtSecret: string): Promise<{
 	userId: string;
 	email: string;
 	name: string;
 	clientId: string;
 	redirectUri: string;
 	nonce?: string;
-} | null {
+} | null> {
 	try {
-		const [, payloadB64] = code.split(".");
-		const payload = JSON.parse(base64UrlDecode(payloadB64));
-		if (payload.exp < Math.floor(Date.now() / 1000)) return null;
-		return payload;
+		const payload = await verify(code, jwtSecret, "HS256");
+		return payload as {
+			userId: string;
+			email: string;
+			name: string;
+			clientId: string;
+			redirectUri: string;
+			nonce?: string;
+		};
 	} catch {
 		return null;
 	}
@@ -126,13 +209,11 @@ async function encodeAccessToken(jwtSecret: string, data: { sub: string; email: 
 	return await sign({ ...data, iat: now, exp: now + 3600 }, jwtSecret); // 1 hour expiry
 }
 
-// Decode access token
-function decodeAccessToken(token: string): { sub: string; email: string; name: string } | null {
+// Decode and verify access token
+async function decodeAccessToken(token: string, jwtSecret: string): Promise<{ sub: string; email: string; name: string } | null> {
 	try {
-		const [, payloadB64] = token.split(".");
-		const payload = JSON.parse(base64UrlDecode(payloadB64));
-		if (payload.exp < Math.floor(Date.now() / 1000)) return null;
-		return payload;
+		const payload = await verify(token, jwtSecret, "HS256");
+		return payload as { sub: string; email: string; name: string };
 	} catch {
 		return null;
 	}
@@ -150,7 +231,7 @@ function verifyClient(oidcClientId: string | undefined, oidcClientSecret: string
 }
 
 export function createOidcRoutes() {
-	const oidc = new Hono<{ Bindings: Bindings }>();
+	const oidc = new Hono<AppEnv>();
 
 	// WebFinger for domain verification
 	oidc.get("/.well-known/webfinger", (c) => {
@@ -184,7 +265,7 @@ export function createOidcRoutes() {
 
 	// JWKS
 	oidc.get("/.well-known/jwks.json", async (c) => {
-		await initKeys();
+		await initKeys(c.env.RSA_PRIVATE_KEY_JWK);
 		return c.json({ keys: [{ ...jwk, kid, use: "sig", alg: "RS256" }] });
 	});
 
@@ -253,18 +334,19 @@ export function createOidcRoutes() {
 			const accessToken = await getWeComAccessToken(corpId, corpSecret);
 
 			// Get user info
-			const userRes: any = await wecomGetUserInfo(accessToken, code);
+			const userRes = await wecomGetUserInfo(accessToken, code);
 			if (userRes.errcode !== 0) {
 				console.error("[WeCom] Failed to get user info:", userRes);
 				return c.redirect("/?error=userinfo_failed");
 			}
 
 			const userId = userRes.userid || userRes.open_userid;
-			const userName = userId;
-			let userEmail = userId + "@netcat.ai";
-			if (userId == 'fish') {
-			    userEmail = 'jinliyi@netcat.ai'
+			if (!userId) {
+				console.error("[WeCom] No user ID in response:", userRes);
+				return c.redirect("/?error=no_userid");
 			}
+			const userName = userId;
+			const userEmail = userId + "@netcat.ai";
 
 			// OIDC flow: return auth code
 			if ((redirectUri.startsWith("http://") || redirectUri.startsWith("https://")) && clientId) {
@@ -324,7 +406,7 @@ export function createOidcRoutes() {
 		if (grant_type !== "authorization_code") return c.json({ error: "unsupported_grant_type" }, 400);
 		if (!code) return c.json({ error: "invalid_request", error_description: "Missing code" }, 400);
 
-		const authData = decodeAuthCode(code);
+		const authData = await decodeAuthCode(code, jwtSecret);
 		if (!authData) return c.json({ error: "invalid_grant", error_description: "Invalid or expired code" }, 400);
 		if (authClientId && authData.clientId !== authClientId) return c.json({ error: "invalid_grant", error_description: "Client ID mismatch" }, 400);
 		if (redirect_uri && authData.redirectUri !== redirect_uri) return c.json({ error: "invalid_grant", error_description: "Redirect URI mismatch" }, 400);
@@ -348,11 +430,12 @@ export function createOidcRoutes() {
 	});
 
 	// OIDC UserInfo endpoint
-	oidc.get("/auth/userinfo", (c) => {
+	oidc.get("/auth/userinfo", async (c) => {
+		const jwtSecret = c.env.JWT_SECRET;
 		const authHeader = c.req.header("authorization");
 		if (!authHeader?.startsWith("Bearer ")) return c.json({ error: "invalid_token" }, 401);
 
-		const userInfo = decodeAccessToken(authHeader.slice(7));
+		const userInfo = await decodeAccessToken(authHeader.slice(7), jwtSecret);
 		if (!userInfo) return c.json({ error: "invalid_token" }, 401);
 
 		return c.json({ sub: userInfo.sub, email: userInfo.email, name: userInfo.name, preferred_username: userInfo.sub });

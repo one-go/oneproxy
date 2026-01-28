@@ -24,6 +24,7 @@ WeCom (企业微信) OAuth server for enterprise authentication.
 - `JWT_SECRET` - Secret for signing JWT tokens
 - `OIDC_CLIENT_ID` - (Optional) OIDC client ID for third-party services like Tailscale
 - `OIDC_CLIENT_SECRET` - (Optional) OIDC client secret
+- `RSA_PRIVATE_KEY_JWK` - (Required in production) RSA private key in JWK format for signing OIDC id_tokens
 
 ## Coding Conventions
 
