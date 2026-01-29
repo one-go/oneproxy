@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { logger } from "hono/logger";
 import { createOidcRoutes, initKeys } from "./oidc";
+import { createUserRoutes } from "./user";
 import { createWebhookRoutes } from "./webhook";
 import { loadEnv, type AppEnv } from "./types";
 
@@ -21,6 +22,9 @@ app.onError((err, c) => {
 
 // Mount OIDC routes first (includes .well-known and /auth/*)
 app.route("/", createOidcRoutes());
+
+// Mount user routes (profile, logout, tailscale-authkey)
+app.route("/", createUserRoutes());
 
 // Mount webhook routes
 app.route("/webhook", createWebhookRoutes());

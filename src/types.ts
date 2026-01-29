@@ -9,6 +9,8 @@ export type Bindings = {
 	WECOM_WEBHOOK_URL?: string;
 	GITHUB_WEBHOOK_SECRET?: string;
 	RSA_PRIVATE_KEY_JWK?: string;
+	TAILSCALE_API_KEY?: string;
+	TAILSCALE_TAILNET?: string;
 };
 
 export type AppEnv = { Bindings: Bindings };
@@ -37,5 +39,7 @@ export function loadEnv(): Bindings {
 		WECOM_WEBHOOK_URL: process.env.WECOM_WEBHOOK_URL,
 		GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET,
 		RSA_PRIVATE_KEY_JWK: process.env.RSA_PRIVATE_KEY_JWK,
+		TAILSCALE_API_KEY: process.env.TAILSCALE_API_KEY,
+		TAILSCALE_TAILNET: process.env.TAILSCALE_TAILNET,
 	};
 }
