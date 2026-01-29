@@ -284,7 +284,7 @@ export function createOidcRoutes() {
 		const callbackUri = `https://${url.host}/auth/callback`;
 
 		const clientId = c.req.query("client_id");
-		const redirectUri = c.req.query("redirect_uri") || "/dashboard";
+		const redirectUri = c.req.query("redirect_uri") || "/profile";
 		const nonce = c.req.query("nonce");
 
 		setCookie(c, "oauth_state", state, { httpOnly: true, secure: true, sameSite: "Lax", path: "/auth/", maxAge: 600 });
@@ -379,7 +379,7 @@ export function createOidcRoutes() {
 		const code = c.req.query("code");
 		const state = c.req.query("state");
 		const savedState = getCookie(c, "oauth_state");
-		const redirectUri = getCookie(c, "oauth_redirect") || "/dashboard";
+		const redirectUri = getCookie(c, "oauth_redirect") || "/profile";
 		const clientId = getCookie(c, "oauth_client_id");
 		const nonce = getCookie(c, "oauth_nonce");
 
@@ -503,6 +503,137 @@ export function createOidcRoutes() {
 		if (!userInfo) return c.json({ error: "invalid_token" }, 401);
 
 		return c.json({ sub: userInfo.sub, email: userInfo.email, name: userInfo.name, preferred_username: userInfo.sub });
+	});
+
+	// User profile page
+	oidc.get("/profile", async (c) => {
+		const jwtSecret = c.env.JWT_SECRET;
+		const token = getCookie(c, "token");
+
+		if (!token) {
+			return c.redirect("/auth/authorize");
+		}
+
+		try {
+			const payload = await verify(token, jwtSecret, "HS256") as { sub: string; email: string; name: string };
+
+			return c.html(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>个人中心 - 私云助理</title>
+	<style>
+		* { margin: 0; padding: 0; box-sizing: border-box; }
+		body {
+			font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+			min-height: 100vh;
+			background: #fbfbfd;
+			color: #1d1d1f;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: 20px;
+		}
+		.card {
+			background: white;
+			border-radius: 18px;
+			padding: 40px;
+			max-width: 420px;
+			width: 100%;
+			box-shadow: 0 4px 24px rgba(0, 0, 0, 0.06);
+		}
+		.avatar {
+			width: 80px;
+			height: 80px;
+			background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+			border-radius: 50%;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			margin: 0 auto 24px;
+			font-size: 32px;
+			color: white;
+			font-weight: 600;
+		}
+		h1 {
+			font-size: 24px;
+			font-weight: 600;
+			text-align: center;
+			margin-bottom: 8px;
+		}
+		.subtitle {
+			color: #86868b;
+			text-align: center;
+			margin-bottom: 32px;
+			font-size: 15px;
+		}
+		.info-section {
+			background: #f5f5f7;
+			border-radius: 12px;
+			padding: 20px;
+			margin-bottom: 24px;
+		}
+		.info-item {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			padding: 12px 0;
+			border-bottom: 1px solid #e8e8ed;
+		}
+		.info-item:last-child {
+			border-bottom: none;
+		}
+		.info-label {
+			color: #86868b;
+			font-size: 14px;
+		}
+		.info-value {
+			font-weight: 500;
+			font-size: 14px;
+			word-break: break-all;
+			text-align: right;
+			max-width: 60%;
+		}
+		.logout-btn {
+			display: block;
+			width: 100%;
+			padding: 14px 24px;
+			background: #f5f5f7;
+			color: #1d1d1f;
+			text-decoration: none;
+			border-radius: 980px;
+			font-size: 15px;
+			text-align: center;
+			transition: background 0.2s;
+		}
+		.logout-btn:hover {
+			background: #e8e8ed;
+		}
+	</style>
+</head>
+<body>
+	<div class="card">
+		<div class="avatar">${payload.name.charAt(0).toUpperCase()}</div>
+		<h1>${payload.name}</h1>
+		<p class="subtitle">欢迎回来</p>
+		<div class="info-section">
+			<div class="info-item">
+				<span class="info-label">用户名</span>
+				<span class="info-value">${payload.name}</span>
+			</div>
+			<div class="info-item">
+				<span class="info-label">邮箱</span>
+				<span class="info-value">${payload.email}</span>
+			</div>
+		</div>
+		<a href="/auth/logout" class="logout-btn">退出登录</a>
+	</div>
+</body>
+</html>`);
+		} catch {
+			return c.redirect("/auth/authorize");
+		}
 	});
 
 	// Logout
