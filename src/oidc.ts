@@ -223,11 +223,6 @@ function isWeComClient(userAgent: string | undefined): boolean {
 	return userAgent ? /wxwork/i.test(userAgent) : false;
 }
 
-function isMobileDevice(userAgent: string | undefined): boolean {
-	if (!userAgent) return false;
-	return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
-}
-
 function verifyClient(oidcClientId: string | undefined, oidcClientSecret: string | undefined, clientId: string | undefined, clientSecret: string | undefined): boolean {
 	// If OIDC client is not configured, allow all (for internal use only)
 	if (!oidcClientId) return true;
@@ -306,56 +301,6 @@ export function createOidcRoutes() {
 			authorization.searchParams.set("agentid", agentId);
 			authorization.hash = "wechat_redirect";
 			return c.redirect(authorization.toString());
-		}
-
-		if (isMobileDevice(userAgent)) {
-			// 手机浏览器：显示提示页面，引导用户在企业微信中打开
-			const currentUrl = c.req.url;
-			return c.html(`<!DOCTYPE html>
-<html>
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>请在企业微信中打开</title>
-	<style>
-		body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 40px 20px; text-align: center; background: #f5f5f5; margin: 0; }
-		.card { background: white; border-radius: 12px; padding: 30px 20px; max-width: 400px; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-		h1 { font-size: 20px; margin-bottom: 16px; color: #333; }
-		p { color: #666; margin-bottom: 20px; line-height: 1.5; }
-		.btn { display: block; background: #07c160; color: white; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: 500; margin: 10px 0; border: none; font-size: 16px; cursor: pointer; }
-		.btn-secondary { background: #f5f5f5; color: #333; }
-		.success { color: #07c160; display: none; margin-top: 10px; }
-		.steps { text-align: left; background: #f9f9f9; border-radius: 8px; padding: 16px; margin: 20px 0; }
-		.steps li { margin: 8px 0; color: #555; }
-	</style>
-</head>
-<body>
-	<div class="card">
-		<h1>请在企业微信中打开</h1>
-		<p>此页面需要在企业微信中打开才能完成登录</p>
-
-		<button class="btn" onclick="copyLink()">复制链接</button>
-		<p class="success" id="success">✓ 已复制到剪贴板</p>
-
-		<ol class="steps">
-			<li>点击上方按钮复制链接</li>
-			<li>打开企业微信</li>
-			<li>在任意聊天中粘贴链接并发送</li>
-			<li>点击链接完成登录</li>
-		</ol>
-	</div>
-	<script>
-		function copyLink() {
-			navigator.clipboard.writeText(window.location.href).then(function() {
-				document.getElementById('success').style.display = 'block';
-				setTimeout(function() {
-					document.getElementById('success').style.display = 'none';
-				}, 2000);
-			});
-		}
-	</script>
-</body>
-</html>`);
 		}
 
 		// PC 浏览器：扫码登录
